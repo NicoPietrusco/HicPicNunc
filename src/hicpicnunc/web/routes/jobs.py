@@ -129,7 +129,8 @@ def upload():
         # Sorted exports ignore the source folders: the date decides where a file goes.
         out_subdir = job_out if sort_by_date else job_out / Path(safe_rel).parent
         stem = Path(name).stem
-        out_name = unique_name(out_subdir, safe_filename(f"{stem}{stem_suffix}{Path(name).suffix}"))
+        wanted_name = safe_filename(f"{stem}{stem_suffix}{Path(name).suffix}")
+        out_name = unique_name(out_subdir, wanted_name)
         with staged_file(job, i, name) as dest:
             f.save(dest)
             result = process_image_extract_and_embed(
@@ -150,7 +151,9 @@ def upload():
         output_image = Path(result["output_image"])
         json_path = Path(result["json_path"]) if result.get("json_path") else None
         if sort_by_date and result.get("filesystem_date_set"):
-            output_image = move_to_date_folder(job_out, output_image, json_path)
+            output_image = move_to_date_folder(
+                job_out, output_image, json_path, stem=Path(wanted_name).stem
+            )
             json_path = output_image.with_name(f"{output_image.name}.json") if json_path else None
         rel_img = output_image.resolve().relative_to(job_out_res).as_posix()
         rel_json = json_path.resolve().relative_to(job_out_res).as_posix() if json_path else None

@@ -45,12 +45,12 @@
   if (includeJson) {
     includeJson.addEventListener("change", () => {
       syncJsonField();
-  syncSortField();
       updateLocalPreview();
     });
   }
   syncStemField();
   syncJsonField();
+  syncSortField();
 
   function clearLocalPreview() {
     previewObjectUrls.forEach((u) => URL.revokeObjectURL(u));
@@ -268,6 +268,7 @@
   form.addEventListener("submit", (e) => {
     syncStemField();
     syncJsonField();
+    syncSortField();
     const files = fileInput.files;
     if (!files || !files.length) return;
 

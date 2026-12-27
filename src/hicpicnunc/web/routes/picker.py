@@ -181,6 +181,7 @@ def _export_photo(
     name = safe_filename(filename, "photo.jpg")
     if not is_image_file(Path(name)):
         name = "photo.jpg"
+    wanted_stem = Path(name).stem
     name = unique_name(job_out, name)
     with staged_file(job_id, index, name) as dest:
         dest.write_bytes(raw)
@@ -200,7 +201,7 @@ def _export_photo(
         dated = set_file_date(Path(result["output_image"]), create_time)
     if sort_by_date and dated:
         json_path = Path(result["json_path"]) if result.get("json_path") else None
-        move_to_date_folder(job_out, Path(result["output_image"]), json_path)
+        move_to_date_folder(job_out, Path(result["output_image"]), json_path, stem=wanted_stem)
     return None
 
 
@@ -224,6 +225,7 @@ def _export_video(
     if not is_video_file(Path(name)):
         mime_type = str(item.get("mime_type") or "").lower()
         name = f"{Path(name).stem or 'video'}{_VIDEO_EXTENSIONS.get(mime_type, '.mp4')}"
+    wanted_stem = Path(name).stem
     output = job_out / unique_name(job_out, name)
     partial = output.with_name(output.name + ".part")  # never list a half-downloaded video
     try:
@@ -235,7 +237,7 @@ def _export_video(
             raise
         return str(e)
     if set_file_date(output, create_time) and sort_by_date:
-        move_to_date_folder(job_out, output)
+        move_to_date_folder(job_out, output, stem=wanted_stem)
     return None
 
 

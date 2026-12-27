@@ -442,6 +442,28 @@ def test_videos_are_exported_unchanged_and_dated(signed_in_client, monkeypatch) 
     assert abs(video.stat().st_mtime - CREATE_TS) < 1
 
 
+def test_sorted_videos_go_into_the_month_of_their_create_time(
+    signed_in_client, monkeypatch
+) -> None:
+    _fake_video_download(monkeypatch)
+    item = {
+        "base_url": GOOGLE_URL,
+        "filename": "VID_20220805_160322.mp4",
+        "type": "VIDEO",
+        "mime_type": "video/mp4",
+        "create_time": CREATE_TIME,
+        "processing_status": "READY",
+    }
+
+    body = signed_in_client.post(
+        "/api/process-google-batch",
+        json={"items": [item], "include_json": False, "sort_by_date": True},
+    ).get_json()
+
+    assert body["processed"] == 1
+    assert _job_files(body["job_id"]) == ["2022/08/VID_20220805_160322.mp4"]
+
+
 def test_video_extension_comes_from_the_mime_type_when_missing(
     signed_in_client, monkeypatch
 ) -> None:

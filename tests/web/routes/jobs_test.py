@@ -67,6 +67,25 @@ def test_upload_sorted_by_date_goes_into_year_month_folders(client, make_jpeg) -
         assert client.get(f["json_url"]).status_code == 200
 
 
+def test_sorted_name_only_clashes_within_its_folder(client, make_jpeg) -> None:
+    undated = make_jpeg("IMG_1.jpg").read_bytes()
+    may = _dated_jpeg(make_jpeg, "IMG_1.jpg", b"2023:05:17 10:00:00")
+
+    body = _upload(
+        client,
+        [(undated, "IMG_1.jpg"), (may, "IMG_1.jpg")],
+        relative_paths=["a/IMG_1.jpg", "b/IMG_1.jpg"],
+        sort_by_date="1",
+        include_json="1",
+    ).get_json()
+
+    files = sorted((f["relative_path"], f["json_relative_path"]) for f in body["files"])
+    assert files == [
+        ("2023/05/IMG_1.jpg", "2023/05/IMG_1.jpg.json"),
+        ("IMG_1.jpg", "IMG_1.jpg.json"),
+    ]
+
+
 def test_upload_is_flat_without_sorting(client, make_jpeg) -> None:
     may = _dated_jpeg(make_jpeg, "IMG_1234.jpg", b"2023:05:17 10:00:00")
 
