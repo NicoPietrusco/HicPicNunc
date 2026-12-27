@@ -345,6 +345,7 @@ def extract_exif_data(
             "json_path": str(json_path) if json_path else None,
             "exif_fields_count": total_fields,
             "nested_filtered": filtered,
+            "source_has_exif": bool(nested),
         }
     except UnidentifiedImageError:
         # Pillow's message names the staged copy's temporary path, which means nothing to
@@ -413,7 +414,8 @@ def embed_exif_subset(
             return True
 
         exif_bytes = piexif.dump(raw)
-        if suffix in {".jpg", ".jpeg"}:
+        # A WebP without EXIF only gets extra_tags: insert them, as Pillow would re-encode it.
+        if suffix in {".jpg", ".jpeg"} or (suffix == ".webp" and not nested):
             piexif.insert(exif_bytes, str(image_path), str(output_path))
             return True
         try:
@@ -486,8 +488,28 @@ def apply_exif_timestamp(output_path: Path, nested_exif: dict[str, dict[str, Any
     return True
 
 
-# Formats whose copies can carry EXIF (Pillow writes none into BMP).
-_EXIF_FORMATS = frozenset({".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".heic", ".heif"})
+# Formats that take a new EXIF date without losing quality: JPEG and WebP get it inserted,
+# PNG and TIFF are re-saved losslessly. HEIC/HEIF would be re-encoded, and BMP holds no EXIF.
+_LOSSLESS_DATE_FORMATS = frozenset({".jpg", ".jpeg", ".webp", ".png", ".tif", ".tiff"})
+_REENCODED_FORMATS = frozenset({".heic", ".heif"})
+
+
+def _can_add_date_losslessly(image_path: Path, source_has_exif: bool) -> bool:
+    """
+    True when writing a date costs no quality: the format takes it losslessly, or the copy is
+    re-encoded anyway to carry the source's EXIF. Animations and multi-page files are left
+    alone, since re-saving them would keep only their first frame.
+    """
+    suffix = image_path.suffix.lower()
+    if suffix not in _LOSSLESS_DATE_FORMATS and not (
+        suffix in _REENCODED_FORMATS and source_has_exif
+    ):
+        return False
+    try:
+        with Image.open(image_path) as img:
+            return getattr(img, "n_frames", 1) == 1
+    except (OSError, UnidentifiedImageError):
+        return False
 
 
 def capture_date_tags(when: datetime) -> dict[str, dict[str, Any]]:
@@ -519,7 +541,8 @@ def process_image_extract_and_embed(
     image_path's extension; the JSON sidecar, if any, as that name plus ".json".
 
     When the image has no capture date, fallback_date (such as Google's createTime) is
-    written into the copy as its capture date. A date already in the image is never replaced.
+    written into the copy as its capture date, unless that would cost image quality. A date
+    already in the image is never replaced.
 
     Returns paths and status for Flask / API use.
     """
@@ -544,8 +567,8 @@ def process_image_extract_and_embed(
     extra_tags = None
     if (
         fallback_date is not None
-        and image_path.suffix.lower() in _EXIF_FORMATS
         and exif_capture_timestamp(nested_out) is None
+        and _can_add_date_losslessly(image_path, ext_result["source_has_exif"])
     ):
         extra_tags = capture_date_tags(fallback_date)
         nested_out = merge_nested_exif(nested_out, extra_tags)

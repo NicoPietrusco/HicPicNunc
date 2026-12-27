@@ -317,6 +317,8 @@ def test_undated_photo_gets_the_fallback_date_in_utc(make, make_jpeg, tmp_path: 
     assert nested["Exif"]["OffsetTimeOriginal"] == b"+00:00"
     assert nested["0th"]["DateTime"] == b"2023:05:12 10:20:30"
     assert os.path.getmtime(result["output_image"]) == GOOGLE_DATE.timestamp()
+    with Image.open(src) as before, Image.open(result["output_image"]) as after:
+        assert after.tobytes() == before.tobytes()  # no quality lost
 
 
 @pytest.mark.parametrize("make", ["jpeg", "png"])
@@ -347,3 +349,39 @@ def test_without_a_fallback_date_an_undated_photo_stays_undated(make_jpeg) -> No
 
     assert not result["capture_date_written"]
     assert not piexif.load(result["output_image"])["Exif"]
+
+
+def test_webp_without_exif_gets_the_date_without_re_encoding(tmp_path: Path) -> None:
+    src = tmp_path / "shot.webp"
+    Image.effect_noise((32, 32), 64).convert("RGB").save(src, quality=50)
+
+    result = _export_with_google_date(src)
+
+    with Image.open(src) as before, Image.open(result["output_image"]) as after:
+        assert after.tobytes() == before.tobytes()
+        assert piexif.load(after.info["exif"])["Exif"][piexif.ExifIFD.DateTimeOriginal] == (
+            b"2023:05:12 10:20:30"
+        )
+    assert result["capture_date_written"]
+
+
+def test_heic_without_exif_stays_an_identical_copy(tmp_path: Path) -> None:
+    src = tmp_path / "shot.heic"
+    Image.new("RGB", (8, 8)).save(src)
+
+    result = _export_with_google_date(src)
+
+    assert not result["capture_date_written"]
+    assert Path(result["output_image"]).read_bytes() == src.read_bytes()
+    assert os.path.getmtime(result["output_image"]) != GOOGLE_DATE.timestamp()
+
+
+def test_animations_are_not_re_saved_for_a_date(tmp_path: Path) -> None:
+    src = tmp_path / "loop.png"
+    frames = [Image.new("RGB", (8, 8), color) for color in ("red", "blue")]
+    frames[0].save(src, save_all=True, append_images=frames[1:])
+
+    result = _export_with_google_date(src)
+
+    assert not result["capture_date_written"]
+    assert Path(result["output_image"]).read_bytes() == src.read_bytes()
