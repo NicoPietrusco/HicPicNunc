@@ -19,6 +19,7 @@ from ...core.jobs import (
     is_video_file,
     move_to_date_folder,
     new_job,
+    parse_rfc3339,
     set_file_date,
     staged_file,
 )
@@ -170,8 +171,14 @@ def _export_photo(
     include_json: bool,
     create_time: str | None,
     sort_by_date: bool = False,
+    write_google_date: bool = True,
 ) -> str | None:
-    """Download a photo and write the filtered-EXIF copy. Returns an error message or None."""
+    """
+    Download a photo and write the filtered-EXIF copy. Returns an error message or None.
+
+    A photo without an EXIF capture date gets Google's createTime as one when
+    write_google_date is set, else only as its file date.
+    """
     try:
         raw = download_media_bytes(base_url, access_token)
     except MediaUrlExpiredError:
@@ -192,6 +199,7 @@ def _export_photo(
             stem_suffix="",
             output_stem=Path(name).stem,
             write_json=include_json,
+            fallback_date=parse_rfc3339(create_time) if write_google_date else None,
         )
     if result.get("error"):
         return result["error"]
@@ -254,6 +262,7 @@ def _export_item(
     include_json: bool,
     create_time: str | None,
     sort_by_date: bool = False,
+    write_google_date: bool = True,
 ) -> str | None:
     """Export one picked photo or video from base_url. Returns an error message or None."""
     if is_video(item.get("type"), item.get("mime_type")):
@@ -271,6 +280,7 @@ def _export_item(
         include_json,
         create_time,
         sort_by_date,
+        write_google_date,
     )
 
 
@@ -367,6 +377,7 @@ def process_batch():
     body = request.get_json(silent=True) or {}
     include_json = parse_bool(body.get("include_json"))
     sort_by_date = parse_bool(body.get("sort_by_date"), default=False)
+    write_google_date = parse_bool(body.get("write_google_date"))
     items = body.get("items")
     if not isinstance(items, list) or not items:
         return jsonify({"detail": "items must be a non-empty list"}), 400
@@ -425,6 +436,7 @@ def process_batch():
             include_json=include_json,
             create_time=create_time,
             sort_by_date=sort_by_date,
+            write_google_date=write_google_date,
         )
         try:
             error = _export_with_fresh_url(export, base_url, item_id, creds, pdata)

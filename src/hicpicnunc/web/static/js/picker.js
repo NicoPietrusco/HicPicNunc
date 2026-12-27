@@ -147,7 +147,7 @@ const EXPORT_CHUNK_SIZE = 3;
 const EXPORT_PARALLEL_REQUESTS = 3;
 
 /** POST one chunk. A 500 that still names the job means only this chunk's items failed. */
-async function exportChunk(chunk, jobId, includeJson, sortByDate) {
+async function exportChunk(chunk, jobId, includeJson, sortByDate, writeGoogleDate) {
     const r = await fetch('/api/process-google-batch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -157,6 +157,7 @@ async function exportChunk(chunk, jobId, includeJson, sortByDate) {
             job_id: jobId,
             include_json: includeJson,
             sort_by_date: sortByDate,
+            write_google_date: writeGoogleDate,
         }),
     });
     const data = await r.json().catch(() => ({}));
@@ -180,6 +181,8 @@ async function extractAllExif() {
     const includeJson = !includeJsonInput || includeJsonInput.checked;
     const sortByDateInput = document.getElementById('metadata-sort-by-date');
     const sortByDate = !!sortByDateInput && sortByDateInput.checked;
+    const writeGoogleDateInput = document.getElementById('metadata-write-google-date');
+    const writeGoogleDate = !writeGoogleDateInput || writeGoogleDateInput.checked;
     const items = loadedPickerItems.slice();
     const total = items.length;
     const chunks = [];
@@ -209,14 +212,14 @@ async function extractAllExif() {
     try {
         // The first chunk creates the job; the others add to it.
         const first = chunks.shift();
-        const firstResult = await exportChunk(first, null, includeJson, sortByDate);
+        const firstResult = await exportChunk(first, null, includeJson, sortByDate, writeGoogleDate);
         jobId = firstResult.job_id;
         record(firstResult, first);
         const worker = async () => {
             while (chunks.length && !aborted) {
                 const chunk = chunks.shift();
                 try {
-                    record(await exportChunk(chunk, jobId, includeJson, sortByDate), chunk);
+                    record(await exportChunk(chunk, jobId, includeJson, sortByDate, writeGoogleDate), chunk);
                 } catch (e) {
                     aborted = true; // stop the other workers from sending more chunks
                     throw e;

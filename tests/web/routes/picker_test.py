@@ -529,7 +529,27 @@ def test_photo_without_exif_date_uses_google_create_time(
         },
     )
 
-    assert abs(_job_file(body["job_id"], ".jpg").stat().st_mtime - CREATE_TS) < 1
+    photo = _job_file(body["job_id"], ".jpg")
+    assert abs(photo.stat().st_mtime - CREATE_TS) < 1
+    assert (
+        piexif.load(str(photo))["Exif"][piexif.ExifIFD.DateTimeOriginal] == b"2022:08:05 14:03:22"
+    )
+
+
+def test_google_date_is_only_the_file_date_when_turned_off(
+    signed_in_client, monkeypatch, make_jpeg
+) -> None:
+    monkeypatch.setattr(picker, "download_media_bytes", lambda url, token: make_jpeg().read_bytes())
+    item = {"base_url": GOOGLE_URL, "filename": "Screenshot.jpg", "create_time": CREATE_TIME}
+
+    body = signed_in_client.post(
+        "/api/process-google-batch",
+        json={"items": [item], "include_json": False, "write_google_date": False},
+    ).get_json()
+
+    photo = _job_file(body["job_id"], ".jpg")
+    assert abs(photo.stat().st_mtime - CREATE_TS) < 1
+    assert not piexif.load(str(photo))["Exif"]
 
 
 def test_exif_capture_date_wins_over_google_create_time(
@@ -548,5 +568,8 @@ def test_exif_capture_date_wins_over_google_create_time(
         },
     )
 
-    mtime = _job_file(body["job_id"], ".jpg").stat().st_mtime
-    assert mtime == datetime(2019, 1, 2, 3, 4, 5).timestamp()
+    photo = _job_file(body["job_id"], ".jpg")
+    assert photo.stat().st_mtime == datetime(2019, 1, 2, 3, 4, 5).timestamp()
+    assert piexif.load(str(photo))["Exif"][piexif.ExifIFD.DateTimeOriginal] == (
+        b"2019:01:02 03:04:05"
+    )

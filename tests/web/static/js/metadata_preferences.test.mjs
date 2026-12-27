@@ -25,6 +25,7 @@ const ids = [
     'metadata-gps-location',
     'metadata-include-json',
     'metadata-sort-by-date',
+    'metadata-write-google-date',
     'metadata-reset-defaults',
     'metadata-preferences-status',
 ];
@@ -41,7 +42,7 @@ function respond(body, ok = true) {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-async function loadPreferences({ preferences = { camera_details: true, gps_location: true, include_json: false, sort_by_date: false } } = {}) {
+async function loadPreferences({ preferences = { camera_details: true, gps_location: true, include_json: false, sort_by_date: false, write_google_date: true } } = {}) {
     const document = new Element();
     const menu = new Element(document);
     menu.open = true;
@@ -52,6 +53,7 @@ async function loadPreferences({ preferences = { camera_details: true, gps_locat
     elements.get('metadata-gps-location').checked = preferences.gps_location;
     elements.get('metadata-include-json').checked = preferences.include_json;
     elements.get('metadata-sort-by-date').checked = preferences.sort_by_date;
+    elements.get('metadata-write-google-date').checked = preferences.write_google_date;
     const outside = new Element(document);
     document.querySelector = () => menu;
     document.getElementById = (id) => elements.get(id);
@@ -113,7 +115,7 @@ test('a checkbox change is saved right away with every value', async () => {
 
     assert.equal(requests.length, 1);
     assert.equal(requests[0].url, '/api/metadata-preferences');
-    assert.deepEqual(requests[0].body, { camera_details: true, gps_location: false, include_json: false, sort_by_date: false });
+    assert.deepEqual(requests[0].body, { camera_details: true, gps_location: false, include_json: false, sort_by_date: false, write_google_date: true });
 
     requests[0].reply.resolve(respond({ ok: true, preferences: requests[0].body }));
     await flush();
@@ -125,7 +127,15 @@ test('turning on year and month folders is saved right away', async () => {
     toggle(elements, 'metadata-sort-by-date');
 
     assert.equal(requests.length, 1);
-    assert.deepEqual(requests[0].body, { camera_details: true, gps_location: true, include_json: false, sort_by_date: true });
+    assert.deepEqual(requests[0].body, { camera_details: true, gps_location: true, include_json: false, sort_by_date: true, write_google_date: true });
+});
+
+test('turning off Google\'s date for undated photos is saved right away', async () => {
+    const { elements, requests } = await loadPreferences();
+    toggle(elements, 'metadata-write-google-date');
+
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0].body, { camera_details: true, gps_location: true, include_json: false, sort_by_date: false, write_google_date: false });
 });
 
 test('a failed save restores the checkbox and shows the error', async () => {
@@ -148,7 +158,7 @@ test('quick successive changes end in the last state chosen', async () => {
     requests[0].reply.resolve(respond({ ok: true, preferences: requests[0].body }));
     await flush();
     assert.equal(requests.length, 2);
-    assert.deepEqual(requests[1].body, { camera_details: false, gps_location: false, include_json: true, sort_by_date: false });
+    assert.deepEqual(requests[1].body, { camera_details: false, gps_location: false, include_json: true, sort_by_date: false, write_google_date: true });
     assert.equal(elements.get('metadata-preferences-status').textContent, 'js.preferences.saving');
 
     requests[1].reply.resolve(respond({ ok: true, preferences: requests[1].body }));
@@ -159,11 +169,12 @@ test('quick successive changes end in the last state chosen', async () => {
 
 test('Reset restores the defaults and saves them', async () => {
     const { elements, requests } = await loadPreferences({
-        preferences: { camera_details: false, gps_location: false, include_json: true, sort_by_date: true },
+        preferences: { camera_details: false, gps_location: false, include_json: true, sort_by_date: true, write_google_date: false },
     });
     elements.get('metadata-reset-defaults').dispatch('click');
 
     assert.equal(requests.length, 1);
-    assert.deepEqual(requests[0].body, { camera_details: true, gps_location: true, include_json: false, sort_by_date: false });
+    assert.deepEqual(requests[0].body, { camera_details: true, gps_location: true, include_json: false, sort_by_date: false, write_google_date: true });
     assert.equal(elements.get('metadata-sort-by-date').checked, false);
+    assert.equal(elements.get('metadata-write-google-date').checked, true);
 });

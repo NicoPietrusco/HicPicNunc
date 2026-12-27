@@ -36,6 +36,7 @@ def test_preferences_are_saved_to_disk(client, data_dir) -> None:
             "gps_location": True,
             "include_json": False,
             "sort_by_date": False,
+            "write_google_date": True,
         },
     }
     saved = json.loads((data_dir / "settings" / "metadata_preferences.json").read_text())

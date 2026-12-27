@@ -9,7 +9,7 @@ import json
 import os
 import re
 import shutil
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -232,6 +232,16 @@ def filter_nested_exif(
     return {k: v for k, v in out.items() if v}
 
 
+def merge_nested_exif(
+    base: dict[str, dict[str, Any]], extra: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """New nested EXIF dict with extra's tags added to (or replacing) base's."""
+    merged = {ifd_key: dict(tags) for ifd_key, tags in base.items()}
+    for ifd_key, tags in extra.items():
+        merged.setdefault(ifd_key, {}).update(tags)
+    return merged
+
+
 def nested_named_to_piexif_raw(nested: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Convert filtered nested dict back to piexif integer keys."""
     raw: dict[str, Any] = {}
@@ -362,10 +372,12 @@ def embed_exif_subset(
     image_path: Path,
     output_path: Path,
     field_config: ExifFieldConfig | None = None,
+    extra_tags: dict[str, dict[str, Any]] | None = None,
 ) -> bool:
     """
     Write a new image with EXIF limited to filtered tags (JPEG via piexif.insert).
 
+    extra_tags ({IFD: {TagName: value}}) are added on top of the filtered tags.
     Returns True when output_path was written, even if no tags survived the filter.
     """
     if field_config is None:
@@ -382,6 +394,8 @@ def embed_exif_subset(
             del filtered["Exif"]["MakerNote"]
             if not filtered["Exif"]:
                 del filtered["Exif"]
+        if extra_tags:
+            filtered = merge_nested_exif(filtered, extra_tags)
 
         raw = nested_named_to_piexif_raw(filtered)
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -472,6 +486,23 @@ def apply_exif_timestamp(output_path: Path, nested_exif: dict[str, dict[str, Any
     return True
 
 
+# Formats whose copies can carry EXIF (Pillow writes none into BMP).
+_EXIF_FORMATS = frozenset({".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".heic", ".heif"})
+
+
+def capture_date_tags(when: datetime) -> dict[str, dict[str, Any]]:
+    """EXIF capture-date tags for an aware datetime, written in UTC with a +00:00 offset."""
+    text = when.astimezone(UTC).strftime(EXIF_DATE_FORMAT).encode("ascii")
+    return {
+        "0th": {"DateTime": text},
+        "Exif": {
+            "DateTimeOriginal": text,
+            "OffsetTimeOriginal": b"+00:00",
+            "OffsetTime": b"+00:00",
+        },
+    }
+
+
 def process_image_extract_and_embed(
     image_path: Path,
     output_dir: Path,
@@ -479,12 +510,16 @@ def process_image_extract_and_embed(
     stem_suffix: str = "_exif",
     output_stem: str | None = None,
     write_json: bool = True,
+    fallback_date: datetime | None = None,
 ) -> dict[str, Any]:
     """
     Extract filtered EXIF, optionally save JSON, and save a new image with embedded subset.
 
     The image is saved as output_stem (default: image_path's stem) plus stem_suffix plus
     image_path's extension; the JSON sidecar, if any, as that name plus ".json".
+
+    When the image has no capture date, fallback_date (such as Google's createTime) is
+    written into the copy as its capture date. A date already in the image is never replaced.
 
     Returns paths and status for Flask / API use.
     """
@@ -505,11 +540,20 @@ def process_image_extract_and_embed(
         return ext_result
 
     output_image = output_dir / out_name
+    nested_out = ext_result["nested_filtered"]
+    extra_tags = None
+    if (
+        fallback_date is not None
+        and image_path.suffix.lower() in _EXIF_FORMATS
+        and exif_capture_timestamp(nested_out) is None
+    ):
+        extra_tags = capture_date_tags(fallback_date)
+        nested_out = merge_nested_exif(nested_out, extra_tags)
 
-    ok = embed_exif_subset(image_path, output_image, field_config)
+    ok = embed_exif_subset(image_path, output_image, field_config, extra_tags)
     if not ok or not output_image.is_file():
         return {"error": f"Could not save {image_path.suffix.lstrip('.').upper()} image"}
-    filesystem_date_set = apply_exif_timestamp(output_image, ext_result["nested_filtered"])
+    filesystem_date_set = apply_exif_timestamp(output_image, nested_out)
     return {
         "success": True,
         "image_path": str(image_path),
@@ -517,5 +561,6 @@ def process_image_extract_and_embed(
         "output_image": str(output_image),
         "embed_ok": ok,
         "filesystem_date_set": filesystem_date_set,
+        "capture_date_written": extra_tags is not None,
         "exif_fields_count": ext_result.get("exif_fields_count", 0),
     }

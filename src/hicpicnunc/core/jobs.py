@@ -38,17 +38,33 @@ def is_video_file(path: Path) -> bool:
 _FRACTION_RE = re.compile(r"(\.\d{6})\d+")
 
 
+def parse_rfc3339(text: str | None) -> datetime | None:
+    """
+    Parse an RFC 3339 timestamp such as Google's createTime ("2022-08-05T14:03:22.123456789Z").
+    Returns None when the value is missing or invalid.
+    """
+    if not text:
+        return None
+    # Google may send up to 9 fractional digits; datetime accepts at most 6.
+    cleaned = _FRACTION_RE.sub(r"\1", text.strip()).replace("Z", "+00:00")
+    try:
+        return datetime.fromisoformat(cleaned)
+    except ValueError:
+        return None
+
+
 def set_file_date(path: Path, rfc3339: str | None) -> bool:
     """
-    Set path's modification time from an RFC 3339 timestamp such as Google's createTime
-    ("2022-08-05T14:03:22.123456789Z"). Returns False when the value is missing or invalid.
+    Set path's modification time from an RFC 3339 timestamp such as Google's createTime.
+    Returns False when the value is missing or invalid.
     """
-    if not rfc3339:
+    parsed = parse_rfc3339(rfc3339)
+    if parsed is None:
+        if rfc3339:
+            logger.warning("Could not set file date of {} from {!r}", path.name, rfc3339)
         return False
-    # Google may send up to 9 fractional digits; datetime accepts at most 6.
-    text = _FRACTION_RE.sub(r"\1", rfc3339.strip()).replace("Z", "+00:00")
     try:
-        timestamp = datetime.fromisoformat(text).timestamp()
+        timestamp = parsed.timestamp()
         os.utime(path, (timestamp, timestamp))
     except (ValueError, OSError) as e:
         logger.warning("Could not set file date of {} from {!r}: {}", path.name, rfc3339, e)

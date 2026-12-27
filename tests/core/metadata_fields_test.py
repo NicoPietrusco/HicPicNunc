@@ -38,6 +38,7 @@ def test_groups_and_always_kept_tags_come_from_yaml(
         "lens": False,
         "include_json": False,
         "sort_by_date": False,
+        "write_google_date": True,
     }
     assert load_user_exif_field_config(prefs_path).tags == ["Exif:DateTimeOriginal"]
 
@@ -52,6 +53,7 @@ def test_saving_keeps_only_known_boolean_preferences(tmp_path: Path) -> None:
         "gps_location": True,
         "include_json": False,
         "sort_by_date": False,
+        "write_google_date": True,
     }
 
 

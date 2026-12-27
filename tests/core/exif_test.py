@@ -284,3 +284,66 @@ def test_exported_file_date_follows_the_photo_time_zone(make_jpeg) -> None:
     result = _export(src, build_exif_field_config({}))
 
     assert os.path.getmtime(result["output_image"]) == _utc(2022, 8, 5, 20, 3, 22)
+
+
+GOOGLE_DATE = datetime(2023, 5, 12, 10, 20, 30, tzinfo=UTC)
+
+
+def _export_with_google_date(src: Path) -> dict:
+    return process_image_extract_and_embed(
+        src,
+        src.parent / "out",
+        build_exif_field_config({}),
+        write_json=False,
+        fallback_date=GOOGLE_DATE,
+    )
+
+
+def _png(path: Path, exif: dict | None = None) -> Path:
+    kwargs = {"exif": piexif.dump(exif)} if exif else {}
+    Image.new("RGB", (8, 8)).save(path, **kwargs)
+    return path
+
+
+@pytest.mark.parametrize("make", ["jpeg", "png"])
+def test_undated_photo_gets_the_fallback_date_in_utc(make, make_jpeg, tmp_path: Path) -> None:
+    src = make_jpeg("shot.jpg") if make == "jpeg" else _png(tmp_path / "shot.png")
+
+    result = _export_with_google_date(src)
+
+    nested, _, _ = load_exif_nested(Path(result["output_image"]))
+    assert result["capture_date_written"]
+    assert nested["Exif"]["DateTimeOriginal"] == b"2023:05:12 10:20:30"
+    assert nested["Exif"]["OffsetTimeOriginal"] == b"+00:00"
+    assert nested["0th"]["DateTime"] == b"2023:05:12 10:20:30"
+    assert os.path.getmtime(result["output_image"]) == GOOGLE_DATE.timestamp()
+
+
+@pytest.mark.parametrize("make", ["jpeg", "png"])
+def test_fallback_date_never_replaces_a_capture_date(make, make_jpeg, tmp_path: Path) -> None:
+    exif = {"Exif": {piexif.ExifIFD.DateTimeOriginal: b"2019:01:02 03:04:05"}}
+    src = make_jpeg("dated.jpg", exif) if make == "jpeg" else _png(tmp_path / "dated.png", exif)
+
+    result = _export_with_google_date(src)
+
+    nested, _, _ = load_exif_nested(Path(result["output_image"]))
+    assert not result["capture_date_written"]
+    assert nested["Exif"]["DateTimeOriginal"] == b"2019:01:02 03:04:05"
+    assert "OffsetTimeOriginal" not in nested["Exif"]
+    assert os.path.getmtime(result["output_image"]) == datetime(2019, 1, 2, 3, 4, 5).timestamp()
+
+
+def test_fallback_date_keeps_the_other_tags(make_jpeg) -> None:
+    src = make_jpeg("portrait.jpg", {"0th": {piexif.ImageIFD.Orientation: 6}})
+
+    exif = piexif.load(_export_with_google_date(src)["output_image"])
+
+    assert exif["0th"][piexif.ImageIFD.Orientation] == 6
+    assert exif["Exif"][piexif.ExifIFD.DateTimeOriginal] == b"2023:05:12 10:20:30"
+
+
+def test_without_a_fallback_date_an_undated_photo_stays_undated(make_jpeg) -> None:
+    result = _export(make_jpeg("shot.jpg"), build_exif_field_config({}))
+
+    assert not result["capture_date_written"]
+    assert not piexif.load(result["output_image"])["Exif"]
