@@ -95,7 +95,7 @@ just test
 
 `just check` runs every hook on all files, exactly as the CI `checks` job does. The hooks are defined in [`.pre-commit-config.yaml`](.pre-commit-config.yaml) and run with [prek](https://github.com/j178/prek). Tools such as ruff, ty and zizmor come from `uv.lock`, so the versions are the same locally and in CI. ty checks both `src/` and `tests/`. `just lint`, `just typecheck` and `just lint-workflows` still run single tools.
 
-CI runs the tests with the Python version in `.python-version` on Ubuntu, Windows and macOS, and with the other versions in the `pyproject.toml` classifiers on Ubuntu. It also measures test coverage and fails if it drops below the `fail_under` threshold in `pyproject.toml`. Run `just coverage` to see the same report locally, with an HTML version in `htmlcov/`. If your change adds code, add tests for it rather than lowering the threshold.
+CI runs the tests with the Python version in `.python-version`, the one bundled in the desktop app, on Ubuntu, Windows and macOS. It also measures test coverage and fails if it drops below the `fail_under` threshold in `pyproject.toml`. Run `just coverage` to see the same report locally, with an HTML version in `htmlcov/`. If your change adds code, add tests for it rather than lowering the threshold.
 
 The picker JavaScript test (`tests/web/static/js/picker.test.mjs`) needs [Node.js](https://nodejs.org/). `just test` runs it through pytest and skips it when `node` isn't installed.
 

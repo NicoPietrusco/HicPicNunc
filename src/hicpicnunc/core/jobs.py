@@ -131,7 +131,7 @@ def load_failures(job_id: str) -> list[dict[str, str]]:
 
 
 @contextmanager
-def staged_file(job_id: str, index: int, filename: str) -> Generator[Path, None, None]:
+def staged_file(job_id: str, index: int, filename: str) -> Generator[Path]:
     """
     Path for an incoming file while it is processed; the file is deleted afterwards.
 
