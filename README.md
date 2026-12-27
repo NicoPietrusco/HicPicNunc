@@ -101,7 +101,7 @@ JPEG, PNG, TIFF, BMP, WebP, HEIC, and HEIF are accepted. JPEG files keep their o
 
 ## Run From Source
 
-Requirements: Python 3.11+, [uv](https://docs.astral.sh/uv/), and optionally [just](https://github.com/casey/just).
+Requirements: Python 3.13+, [uv](https://docs.astral.sh/uv/), and optionally [just](https://github.com/casey/just).
 
 ```bash
 git clone https://github.com/NicoPietrusco/HicPicNunc.git

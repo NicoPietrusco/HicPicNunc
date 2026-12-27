@@ -3,7 +3,7 @@ name = "hicpicnunc"
 version = "0.5.0"
 description = "Google Photos Metadata Synchronizer - Extract and embed EXIF data"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 license = {file = "LICENSE"}
 authors = [{name = "NicoPietrusco"}]
 keywords = ["google-photos", "metadata", "exif", "photos", "sync"]
@@ -12,7 +12,7 @@ classifiers = [
     "Intended Audience :: End Users/Desktop",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
     "pillow>=12.0.0",
@@ -49,7 +49,7 @@ packages = ["src/hicpicnunc"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W", "B", "Q", "UP", "C4", "SIM"]
