@@ -97,7 +97,7 @@ For a published desktop release, end users only sign in with their Google accoun
 
 ## Supported Formats
 
-JPEG, PNG, TIFF, BMP, WebP, HEIC, and HEIF are accepted. JPEG files keep their original image data; other formats are re-encoded to write the metadata (lossy formats such as HEIC and WebP at quality 95).
+JPEG, PNG, TIFF, BMP, WebP, HEIC, and HEIF are accepted. Photos are never re-encoded: the metadata is written into the file's container, so JPEG, PNG, WebP, HEIC, and HEIF keep their original image data, along with animation frames, HDR gain maps, and thumbnails. TIFF files are re-saved with their pixels checked to be identical. A photo whose metadata can't be written this way is reported as an error and not exported, rather than losing quality or keeping metadata you excluded.
 
 ## Run From Source
 

@@ -11,6 +11,13 @@ import piexif
 import pytest
 from PIL import Image, ImageCms
 
+from hicpicnunc.core.containers import (
+    exif_tiff_block,
+    heif_exif,
+    heif_with_exif,
+    png_with_exif,
+    webp_with_exif,
+)
 from hicpicnunc.core.exif import (
     convert_to_degrees,
     exif_capture_timestamp,
@@ -376,12 +383,147 @@ def test_heic_without_exif_stays_an_identical_copy(tmp_path: Path) -> None:
     assert os.path.getmtime(result["output_image"]) != GOOGLE_DATE.timestamp()
 
 
-def test_animations_are_not_re_saved_for_a_date(tmp_path: Path) -> None:
-    src = tmp_path / "loop.png"
-    frames = [Image.new("RGB", (8, 8), color) for color in ("red", "blue")]
-    frames[0].save(src, save_all=True, append_images=frames[1:])
+@pytest.mark.parametrize("ext", ["png", "webp"])
+def test_animations_get_the_date_and_keep_every_frame(tmp_path: Path, ext: str) -> None:
+    src = _animation(tmp_path / f"loop.{ext}")
 
     result = _export_with_google_date(src)
 
-    assert not result["capture_date_written"]
-    assert Path(result["output_image"]).read_bytes() == src.read_bytes()
+    assert result["capture_date_written"]
+    assert _decoded_frames(Path(result["output_image"])) == _decoded_frames(src)
+
+
+def _animation(path: Path, **save_kw) -> Path:
+    frames = [Image.new("RGB", (8, 8), color) for color in ("red", "blue")]
+    frames[0].save(path, save_all=True, append_images=frames[1:], lossless=True, **save_kw)
+    return path
+
+
+def _decoded_frames(path: Path) -> list[bytes]:
+    with Image.open(path) as img:
+        frames = []
+        for i in range(getattr(img, "n_frames", 1)):
+            img.seek(i)
+            frames.append(img.convert("RGBA").tobytes())
+        return frames
+
+
+def _noise(size: tuple[int, int] = (64, 48)) -> Image.Image:
+    return Image.effect_noise(size, 64).convert("RGB")
+
+
+EXIF_WITH_GPS = piexif.dump(CAPTURE)
+
+
+def _jpeg(path: Path) -> None:
+    _noise().save(path, exif=EXIF_WITH_GPS, quality=80)
+
+
+def _webp_lossy(path: Path) -> None:
+    _noise().save(path, exif=EXIF_WITH_GPS, quality=50)
+
+
+def _webp_lossless(path: Path) -> None:
+    _noise().save(path, exif=EXIF_WITH_GPS, lossless=True)
+
+
+def _png_still(path: Path) -> None:
+    _noise().save(path, exif=EXIF_WITH_GPS)
+
+
+def _tiff(path: Path) -> None:
+    _noise().save(path, exif=EXIF_WITH_GPS)
+
+
+def _heic(path: Path) -> None:
+    _noise().save(path, exif=EXIF_WITH_GPS, quality=50)
+
+
+def _animated_png(path: Path) -> None:
+    _animation(path, exif=EXIF_WITH_GPS)
+
+
+def _animated_webp(path: Path) -> None:
+    _animation(path, exif=EXIF_WITH_GPS)
+
+
+EVERY_FORMAT = {
+    "photo.jpg": _jpeg,
+    "lossy.webp": _webp_lossy,
+    "lossless.webp": _webp_lossless,
+    "still.png": _png_still,
+    "scan.tiff": _tiff,
+    "photo.heic": _heic,
+    "loop.png": _animated_png,
+    "loop.webp": _animated_webp,
+}
+
+
+@pytest.mark.parametrize("gps", [True, False], ids=["gps-kept", "gps-removed"])
+@pytest.mark.parametrize("name", list(EVERY_FORMAT))
+def test_export_keeps_every_pixel_of_every_format(tmp_path: Path, name: str, gps: bool) -> None:
+    src = tmp_path / name
+    EVERY_FORMAT[name](src)
+
+    result = _export(src, build_exif_field_config({"gps_location": gps}))
+
+    out = Path(result["output_image"])
+    assert _decoded_frames(out) == _decoded_frames(src)
+    nested, _, _ = load_exif_nested(out)
+    assert nested["Exif"]["DateTimeOriginal"] == b"2021:07:08 09:10:11"
+    assert ("GPSLatitude" in nested.get("GPS", {})) is gps
+
+
+_STRIP_EXIF = {".png": png_with_exif, ".webp": webp_with_exif, ".heic": heif_with_exif}
+
+
+@pytest.mark.parametrize("name", ["lossy.webp", "lossless.webp", "still.png", "photo.heic"])
+def test_only_the_exif_block_changes(tmp_path: Path, name: str) -> None:
+    src = tmp_path / name
+    EVERY_FORMAT[name](src)
+
+    out = Path(_export(src, build_exif_field_config({"gps_location": False}))["output_image"])
+
+    # With EXIF taken out of both, the files are identical: every other byte was copied.
+    strip = _STRIP_EXIF[src.suffix]
+    assert strip(out.read_bytes(), None) == strip(src.read_bytes(), None)
+    assert out.stat().st_size <= src.stat().st_size
+
+
+def test_removing_every_tag_from_a_webp_does_not_re_encode_it(tmp_path: Path) -> None:
+    src = tmp_path / "gps_only.webp"
+    gps_only = {"GPS": CAPTURE["GPS"]}
+    _noise().save(src, exif=piexif.dump(gps_only), quality=50)
+
+    out = Path(_export(src, build_exif_field_config({"gps_location": False}))["output_image"])
+
+    with Image.open(out) as img:
+        assert "exif" not in img.info
+    assert _decoded_frames(out) == _decoded_frames(src)
+    assert out.stat().st_size < src.stat().st_size
+
+
+def test_heic_keeps_the_orientation_stored_in_its_exif(tmp_path: Path) -> None:
+    src = tmp_path / "IMG.heic"
+    _noise().save(src, exif=piexif.dump({**CAPTURE, "0th": {piexif.ImageIFD.Orientation: 1}}))
+    # Like an iPhone photo: the rotation is in the file's boxes and, again, in its EXIF.
+    # Pillow reads the EXIF with Orientation reset to 1; the copy must keep the stored 6.
+    rotated = piexif.dump({**CAPTURE, "0th": {piexif.ImageIFD.Orientation: 6}})
+    src.write_bytes(heif_with_exif(src.read_bytes(), exif_tiff_block(rotated)))
+
+    out = Path(_export(src, build_exif_field_config({"gps_location": False}))["output_image"])
+
+    stored = piexif.load(b"Exif\x00\x00" + (heif_exif(out.read_bytes()) or b""))
+    assert stored["0th"][piexif.ImageIFD.Orientation] == 6
+    assert _decoded_frames(out) == _decoded_frames(src)
+
+
+def test_photo_that_cannot_be_written_losslessly_is_not_exported(tmp_path: Path) -> None:
+    src = tmp_path / "scan.tiff"
+    dated = {"0th": {piexif.ImageIFD.DateTime: b"2021:07:08 09:10:11"}}
+    _noise().save(src, exif=piexif.dump(dated), compression="jpeg")
+
+    result = _export(src, build_exif_field_config({}))
+
+    assert "error" in result
+    assert not (tmp_path / "out" / "scan_exif.tiff").exists()
