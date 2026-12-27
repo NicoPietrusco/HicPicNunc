@@ -5,10 +5,11 @@
   const cameraDetails = document.getElementById("metadata-camera-details");
   const gpsLocation = document.getElementById("metadata-gps-location");
   const includeJson = document.getElementById("metadata-include-json");
+  const sortByDate = document.getElementById("metadata-sort-by-date");
   const resetButton = document.getElementById("metadata-reset-defaults");
   const status = document.getElementById("metadata-preferences-status");
 
-  if (!menu || !summary || !cameraDetails || !gpsLocation || !includeJson || !resetButton || !status) return;
+  if (!menu || !summary || !cameraDetails || !gpsLocation || !includeJson || !sortByDate || !resetButton || !status) return;
 
   const STATUS_CLEAR_MS = 2000;
 
@@ -17,6 +18,7 @@
       camera_details: cameraDetails.checked,
       gps_location: gpsLocation.checked,
       include_json: includeJson.checked,
+      sort_by_date: sortByDate.checked,
     };
   }
 
@@ -24,6 +26,7 @@
     cameraDetails.checked = preferences.camera_details;
     gpsLocation.checked = preferences.gps_location;
     includeJson.checked = preferences.include_json;
+    sortByDate.checked = preferences.sort_by_date;
   }
 
   // What the server last confirmed, restored when a save fails.
@@ -80,11 +83,11 @@
     menu.open = false;
   }
 
-  for (const checkbox of [cameraDetails, gpsLocation, includeJson]) {
+  for (const checkbox of [cameraDetails, gpsLocation, includeJson, sortByDate]) {
     checkbox.addEventListener("change", savePreferences);
   }
   resetButton.addEventListener("click", () => {
-    writeCheckboxes({ camera_details: true, gps_location: true, include_json: false });
+    writeCheckboxes({ camera_details: true, gps_location: true, include_json: false, sort_by_date: false });
     savePreferences();
   });
 

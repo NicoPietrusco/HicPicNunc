@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 import uuid
 import zipfile
@@ -19,7 +20,7 @@ from pathlib import Path
 
 from ..log import get_logger
 from ..settings import settings
-from .filenames import is_safe_filename
+from .filenames import is_safe_filename, unique_name
 
 logger = get_logger(__name__)
 
@@ -53,6 +54,40 @@ def set_file_date(path: Path, rfc3339: str | None) -> bool:
         logger.warning("Could not set file date of {} from {!r}: {}", path.name, rfc3339, e)
         return False
     return True
+
+
+# Picker chunks are exported in parallel threads: without this, two files with the same name
+# and month could both pick the same free name, and the second move would overwrite the first.
+_date_folder_lock = threading.Lock()
+
+
+def move_to_date_folder(
+    job_dir: Path, file: Path, sidecar: Path | None = None, stem: str | None = None
+) -> Path:
+    """
+    Move file (and its JSON sidecar) into job_dir/YYYY/MM, by the file's modification time.
+
+    Call it once the file's date is its capture date. stem is the name to give the file before
+    it is made unique, without its " (2)" from the top level (default: its current stem). A
+    name already taken in that folder gets " (2)", " (3)"...; the sidecar follows the file's
+    final name. Returns the new path of file, or file itself when its date can't be read.
+    """
+    try:
+        # Local time, like the file dates people see: for Google's createTime (UTC) this puts
+        # a photo in the month it was taken where the user is, as their file manager shows it.
+        taken = datetime.fromtimestamp(file.stat().st_mtime)
+    except (OSError, OverflowError, ValueError) as e:
+        logger.warning("Could not read the date of {}: {}", file.name, e)
+        return file
+    folder = job_dir / f"{taken:%Y}" / f"{taken:%m}"
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"{stem}{file.suffix}" if stem else file.name
+    with _date_folder_lock:
+        target = folder / unique_name(folder, name)
+        file.replace(target)
+        if sidecar is not None and sidecar.is_file():
+            sidecar.replace(folder / f"{target.name}.json")
+    return target
 
 
 def new_job() -> tuple[str, Path]:

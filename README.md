@@ -20,12 +20,13 @@ Hic Pic Nunc exports selected photos and videos from Google Photos while keeping
 - Videos are exported as Google provides them and dated with their Google Photos time. Google only offers a high-quality transcoded copy of each video, not the original file.
 - Choose whether to retain camera details and GPS location in **Settings**. Google removes location from every photo it downloads, so GPS can only be kept for photos restored from your computer.
 - Optionally include a readable JSON sidecar; it is off by default.
+- Optionally sort exports into year and month folders (`2023/05/`) by capture date; it is off by default. Files with no known date stay at the top level.
 - Repair file dates on photos already on your device, as long as their EXIF capture date is present.
 
 ## Use The App
 
 1. Sign in to Google Photos and choose the photos and videos to export.
-2. Open **Settings** in the top-right to choose whether camera details and GPS are included. Capture date is always kept when available. JSON sidecars are optional and off by default.
+2. Open **Settings** in the top-right to choose whether camera details and GPS are included. Capture date is always kept when available. JSON sidecars and year/month folders are optional and off by default.
 3. Choose **Export**, then **Download ZIP** on the results page and extract it.
 4. When you're done, close the tab or choose **Quit** in the top-right. The desktop app stops on its own a few seconds after its last tab closes, but lets a download or sign-in in progress finish first. Opening the app while it's running brings back its page instead of starting a second copy.
 
