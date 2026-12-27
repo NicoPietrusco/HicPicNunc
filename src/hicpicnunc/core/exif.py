@@ -18,6 +18,14 @@ from PIL import Image, UnidentifiedImageError
 from pillow_heif import register_heif_opener
 
 from ..log import get_logger
+from .containers import (
+    UnsupportedContainerError,
+    exif_tiff_block,
+    heif_exif,
+    heif_with_exif,
+    png_with_exif,
+    webp_with_exif,
+)
 from .metadata_fields import ExifFieldConfig, load_exif_field_config
 
 logger = get_logger(__name__)
@@ -273,7 +281,8 @@ def load_exif_nested(
 
     piexif reads JPEG, TIFF and WebP files directly; for other formats (PNG, HEIC, ...)
     Pillow extracts the raw EXIF block and piexif parses it, so the Exif and GPS
-    sub-IFDs (capture date, location) are kept.
+    sub-IFDs (capture date, location) are kept. A HEIC's EXIF is read as stored: Pillow
+    resets its Orientation, but the copy keeps the original's rotation boxes.
     """
     with Image.open(image_path) as img:
         file_info = {
@@ -284,6 +293,12 @@ def load_exif_nested(
             "size": img.size,
         }
         exif_block = img.info.get("exif") or img.getexif().tobytes()
+        if img.format == "HEIF":
+            try:
+                if stored := heif_exif(image_path.read_bytes()):
+                    exif_block = b"Exif\x00\x00" + stored
+            except UnsupportedContainerError as e:
+                logger.debug("Could not read the Exif item of {}: {}", image_path.name, e)
 
     for source in (str(image_path), exif_block):
         try:
@@ -355,18 +370,71 @@ def extract_exif_data(
         return {"error": f"Failed: {e}"}
 
 
-def _save_with_pillow(image_path: Path, output_path: Path, exif_bytes: bytes | None) -> None:
-    """Re-save a non-JPEG image with the given EXIF (or none)."""
+# TIFF compressions that keep every pixel; others (such as JPEG) would lose quality.
+_LOSSLESS_TIFF_COMPRESSIONS = frozenset(
+    {"raw", "tiff_lzw", "tiff_adobe_deflate", "tiff_deflate", "packbits", "group3", "group4"}
+)
+
+
+def _frames(path: Path) -> list[tuple[str, tuple[int, int], bytes]]:
+    with Image.open(path) as img:
+        frames = []
+        for i in range(getattr(img, "n_frames", 1)):
+            img.seek(i)
+            frames.append((img.mode, img.size, img.tobytes()))
+        return frames
+
+
+def _resave_tiff(image_path: Path, output_path: Path, exif_bytes: bytes | None) -> None:
+    """
+    Re-save a TIFF (every page) with the given EXIF. TIFF keeps EXIF among its own image
+    tags, so it can't be swapped in place; the copy is checked to hold the same pixels.
+    """
     with Image.open(image_path) as img:
-        save_kw: dict[str, Any] = {}
-        if exif_bytes is not None:
-            save_kw["exif"] = exif_bytes
-        # Pillow only carries the color profile over for some formats (not WebP).
+        compression = img.info.get("compression", "raw")
+        if compression not in _LOSSLESS_TIFF_COMPRESSIONS:
+            raise UnsupportedContainerError(f"TIFF with {compression} compression")
+        save_kw: dict[str, Any] = {"save_all": True, "exif": exif_bytes or b""}
         if icc_profile := img.info.get("icc_profile"):
             save_kw["icc_profile"] = icc_profile
-        if image_path.suffix.lower() in {".webp", ".heic", ".heif"}:
-            save_kw["quality"] = 95  # lossy formats: libheif's default (50) visibly degrades
-        img.save(output_path, format=img.format or "JPEG", **save_kw)
+        try:
+            img.save(output_path, format="TIFF", **save_kw)
+        except (OSError, RuntimeError, ValueError) as e:
+            # Pillow can't write Exif/GPS sub-IFDs into compressed TIFFs, for one.
+            output_path.unlink(missing_ok=True)
+            raise UnsupportedContainerError(f"Pillow could not save the TIFF: {e}") from e
+    if _frames(output_path) != _frames(image_path):
+        output_path.unlink()
+        raise UnsupportedContainerError("re-saved TIFF has different pixels")
+
+
+def write_exif_losslessly(image_path: Path, output_path: Path, exif_bytes: bytes | None) -> None:
+    """
+    Copy an image to output_path with its EXIF replaced by exif_bytes (or removed), keeping
+    its image data, frames and other metadata. Raises UnsupportedContainerError when that
+    isn't possible: the image is then never re-encoded instead.
+    """
+    data = image_path.read_bytes()
+    tiff = exif_tiff_block(exif_bytes) if exif_bytes else None
+    if data.startswith(b"\xff\xd8"):
+        if exif_bytes:
+            piexif.insert(exif_bytes, str(image_path), str(output_path))
+        else:
+            shutil.copyfile(image_path, output_path)
+            piexif.remove(str(output_path))
+        return
+    if data[:4] in (b"II*\x00", b"MM\x00*"):
+        _resave_tiff(image_path, output_path, exif_bytes)
+        return
+    if data.startswith(b"\x89PNG"):
+        new_data = png_with_exif(data, tiff)
+    elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        new_data = webp_with_exif(data, tiff)
+    elif data[4:8] == b"ftyp":
+        new_data = heif_with_exif(data, tiff)
+    else:
+        raise UnsupportedContainerError(f"no lossless EXIF writer for {image_path.suffix}")
+    output_path.write_bytes(new_data)
 
 
 def embed_exif_subset(
@@ -376,7 +444,7 @@ def embed_exif_subset(
     extra_tags: dict[str, dict[str, Any]] | None = None,
 ) -> bool:
     """
-    Write a new image with EXIF limited to filtered tags (JPEG via piexif.insert).
+    Write a new image with EXIF limited to filtered tags, without re-encoding it.
 
     extra_tags ({IFD: {TagName: value}}) are added on top of the filtered tags.
     Returns True when output_path was written, even if no tags survived the filter.
@@ -400,30 +468,21 @@ def embed_exif_subset(
 
         raw = nested_named_to_piexif_raw(filtered)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        suffix = image_path.suffix.lower()
+        if not raw and not nested:
+            shutil.copyfile(image_path, output_path)
+            return True
         if not raw:
             # Still write the photo, but never carry over tags the user excluded.
             logger.info("No EXIF to embed for {}; saving without EXIF", image_path.name)
-            if not nested:
-                shutil.copyfile(image_path, output_path)
-            elif suffix in {".jpg", ".jpeg"}:
-                shutil.copyfile(image_path, output_path)
-                piexif.remove(str(output_path))
-            else:
-                _save_with_pillow(image_path, output_path, exif_bytes=None)
-            return True
-
-        exif_bytes = piexif.dump(raw)
-        # A WebP without EXIF only gets extra_tags: insert them, as Pillow would re-encode it.
-        if suffix in {".jpg", ".jpeg"} or (suffix == ".webp" and not nested):
-            piexif.insert(exif_bytes, str(image_path), str(output_path))
-            return True
         try:
-            _save_with_pillow(image_path, output_path, exif_bytes)
-            return True
-        except Exception as e2:
-            logger.warning(f"Pillow EXIF save not supported for {suffix}: {e2}")
+            write_exif_losslessly(image_path, output_path, piexif.dump(raw) if raw else None)
+        except UnsupportedContainerError as e:
+            # Re-encoding would lose quality and copying would keep excluded tags.
+            logger.warning(
+                "Not exported, EXIF can't be written losslessly to {}: {}", image_path.name, e
+            )
             return False
+        return True
     except Exception as e:
         logger.error(f"embed_exif_subset failed for {image_path.name}: {e}")
         return False
@@ -488,28 +547,16 @@ def apply_exif_timestamp(output_path: Path, nested_exif: dict[str, dict[str, Any
     return True
 
 
-# Formats that take a new EXIF date without losing quality: JPEG and WebP get it inserted,
-# PNG and TIFF are re-saved losslessly. HEIC/HEIF would be re-encoded, and BMP holds no EXIF.
-_LOSSLESS_DATE_FORMATS = frozenset({".jpg", ".jpeg", ".webp", ".png", ".tif", ".tiff"})
-_REENCODED_FORMATS = frozenset({".heic", ".heif"})
+# Formats that take a new EXIF block losslessly. HEIC/HEIF only take one in place of an
+# existing Exif item, and BMP holds no EXIF.
+_DATE_FORMATS = frozenset({".jpg", ".jpeg", ".webp", ".png", ".tif", ".tiff"})
+_EXIF_ITEM_FORMATS = frozenset({".heic", ".heif"})
 
 
 def _can_add_date_losslessly(image_path: Path, source_has_exif: bool) -> bool:
-    """
-    True when writing a date costs no quality: the format takes it losslessly, or the copy is
-    re-encoded anyway to carry the source's EXIF. Animations and multi-page files are left
-    alone, since re-saving them would keep only their first frame.
-    """
+    """True when the copy can take a date without its image data being re-encoded."""
     suffix = image_path.suffix.lower()
-    if suffix not in _LOSSLESS_DATE_FORMATS and not (
-        suffix in _REENCODED_FORMATS and source_has_exif
-    ):
-        return False
-    try:
-        with Image.open(image_path) as img:
-            return getattr(img, "n_frames", 1) == 1
-    except (OSError, UnidentifiedImageError):
-        return False
+    return suffix in _DATE_FORMATS or (suffix in _EXIF_ITEM_FORMATS and source_has_exif)
 
 
 def capture_date_tags(when: datetime) -> dict[str, dict[str, Any]]:
