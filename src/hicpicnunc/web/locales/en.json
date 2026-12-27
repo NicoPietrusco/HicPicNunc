@@ -17,6 +17,8 @@
   "settings.json_sidecar_help": "Create a readable metadata file next to each image.",
   "settings.sort_by_date": "Sort into year/month folders",
   "settings.sort_by_date_help": "Put each file in YYYY/MM using its capture date. Files without a date stay at the top.",
+  "settings.write_google_date": "Write Google's date into photos that have none",
+  "settings.write_google_date_help": "Google Photos exports without a capture date (screenshots, messaging apps) get the date Google records, in UTC. It may be when the photo was uploaded, not taken.",
   "settings.reset": "Reset",
   "footer.back_home": "← Back to home",
   "footer.privacy": "Privacy policy",

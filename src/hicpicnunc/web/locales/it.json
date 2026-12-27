@@ -17,6 +17,8 @@
   "settings.json_sidecar_help": "Crea accanto a ogni immagine un file leggibile con i metadati.",
   "settings.sort_by_date": "Ordina in cartelle anno/mese",
   "settings.sort_by_date_help": "Mette ogni file in AAAA/MM in base alla data di scatto. I file senza data restano in cima.",
+  "settings.write_google_date": "Scrivi la data di Google nelle foto che non ce l'hanno",
+  "settings.write_google_date_help": "Le foto di Google Foto senza data di scatto (screenshot, app di messaggi) ricevono la data registrata da Google, in UTC. Può essere quella di caricamento, non di scatto.",
   "settings.reset": "Reimposta",
   "footer.back_home": "← Torna alla home",
   "footer.privacy": "Informativa sulla privacy",

@@ -68,11 +68,15 @@ def load_field_catalog() -> MetadataFieldCatalog:
 
 
 def default_metadata_preferences() -> dict[str, bool]:
-    """Every group from the catalog is on by default; the JSON sidecar and date folders are off."""
+    """
+    Every group from the catalog and Google's date for undated photos are on by default;
+    the JSON sidecar and date folders are off.
+    """
     return {
         **dict.fromkeys(load_field_catalog().groups, True),
         "include_json": False,
         "sort_by_date": False,
+        "write_google_date": True,
     }
 
 

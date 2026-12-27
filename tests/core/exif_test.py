@@ -284,3 +284,104 @@ def test_exported_file_date_follows_the_photo_time_zone(make_jpeg) -> None:
     result = _export(src, build_exif_field_config({}))
 
     assert os.path.getmtime(result["output_image"]) == _utc(2022, 8, 5, 20, 3, 22)
+
+
+GOOGLE_DATE = datetime(2023, 5, 12, 10, 20, 30, tzinfo=UTC)
+
+
+def _export_with_google_date(src: Path) -> dict:
+    return process_image_extract_and_embed(
+        src,
+        src.parent / "out",
+        build_exif_field_config({}),
+        write_json=False,
+        fallback_date=GOOGLE_DATE,
+    )
+
+
+def _png(path: Path, exif: dict | None = None) -> Path:
+    kwargs = {"exif": piexif.dump(exif)} if exif else {}
+    Image.new("RGB", (8, 8)).save(path, **kwargs)
+    return path
+
+
+@pytest.mark.parametrize("make", ["jpeg", "png"])
+def test_undated_photo_gets_the_fallback_date_in_utc(make, make_jpeg, tmp_path: Path) -> None:
+    src = make_jpeg("shot.jpg") if make == "jpeg" else _png(tmp_path / "shot.png")
+
+    result = _export_with_google_date(src)
+
+    nested, _, _ = load_exif_nested(Path(result["output_image"]))
+    assert result["capture_date_written"]
+    assert nested["Exif"]["DateTimeOriginal"] == b"2023:05:12 10:20:30"
+    assert nested["Exif"]["OffsetTimeOriginal"] == b"+00:00"
+    assert nested["0th"]["DateTime"] == b"2023:05:12 10:20:30"
+    assert os.path.getmtime(result["output_image"]) == GOOGLE_DATE.timestamp()
+    with Image.open(src) as before, Image.open(result["output_image"]) as after:
+        assert after.tobytes() == before.tobytes()  # no quality lost
+
+
+@pytest.mark.parametrize("make", ["jpeg", "png"])
+def test_fallback_date_never_replaces_a_capture_date(make, make_jpeg, tmp_path: Path) -> None:
+    exif = {"Exif": {piexif.ExifIFD.DateTimeOriginal: b"2019:01:02 03:04:05"}}
+    src = make_jpeg("dated.jpg", exif) if make == "jpeg" else _png(tmp_path / "dated.png", exif)
+
+    result = _export_with_google_date(src)
+
+    nested, _, _ = load_exif_nested(Path(result["output_image"]))
+    assert not result["capture_date_written"]
+    assert nested["Exif"]["DateTimeOriginal"] == b"2019:01:02 03:04:05"
+    assert "OffsetTimeOriginal" not in nested["Exif"]
+    assert os.path.getmtime(result["output_image"]) == datetime(2019, 1, 2, 3, 4, 5).timestamp()
+
+
+def test_fallback_date_keeps_the_other_tags(make_jpeg) -> None:
+    src = make_jpeg("portrait.jpg", {"0th": {piexif.ImageIFD.Orientation: 6}})
+
+    exif = piexif.load(_export_with_google_date(src)["output_image"])
+
+    assert exif["0th"][piexif.ImageIFD.Orientation] == 6
+    assert exif["Exif"][piexif.ExifIFD.DateTimeOriginal] == b"2023:05:12 10:20:30"
+
+
+def test_without_a_fallback_date_an_undated_photo_stays_undated(make_jpeg) -> None:
+    result = _export(make_jpeg("shot.jpg"), build_exif_field_config({}))
+
+    assert not result["capture_date_written"]
+    assert not piexif.load(result["output_image"])["Exif"]
+
+
+def test_webp_without_exif_gets_the_date_without_re_encoding(tmp_path: Path) -> None:
+    src = tmp_path / "shot.webp"
+    Image.effect_noise((32, 32), 64).convert("RGB").save(src, quality=50)
+
+    result = _export_with_google_date(src)
+
+    with Image.open(src) as before, Image.open(result["output_image"]) as after:
+        assert after.tobytes() == before.tobytes()
+        assert piexif.load(after.info["exif"])["Exif"][piexif.ExifIFD.DateTimeOriginal] == (
+            b"2023:05:12 10:20:30"
+        )
+    assert result["capture_date_written"]
+
+
+def test_heic_without_exif_stays_an_identical_copy(tmp_path: Path) -> None:
+    src = tmp_path / "shot.heic"
+    Image.new("RGB", (8, 8)).save(src)
+
+    result = _export_with_google_date(src)
+
+    assert not result["capture_date_written"]
+    assert Path(result["output_image"]).read_bytes() == src.read_bytes()
+    assert os.path.getmtime(result["output_image"]) != GOOGLE_DATE.timestamp()
+
+
+def test_animations_are_not_re_saved_for_a_date(tmp_path: Path) -> None:
+    src = tmp_path / "loop.png"
+    frames = [Image.new("RGB", (8, 8), color) for color in ("red", "blue")]
+    frames[0].save(src, save_all=True, append_images=frames[1:])
+
+    result = _export_with_google_date(src)
+
+    assert not result["capture_date_written"]
+    assert Path(result["output_image"]).read_bytes() == src.read_bytes()
